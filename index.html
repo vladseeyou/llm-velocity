@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Локальные LLM: Qwen4-35B-A3B, Qwen3.8-Flash-Next и народные замеры</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#161920; --line:#262b35; --fg:#e6e8ec; --dim:#98a1b0;
+    --acc:#63c5ff; --hot:#7ee787; --warn:#ffb454; --old:#6b7280;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  main{max-width:1180px;margin:0 auto;padding:36px 20px 90px}
+  h1{font-size:1.9rem;line-height:1.25;margin:0 0 6px}
+  h2{font-size:1.3rem;margin:44px 0 10px;padding-top:18px;border-top:1px solid var(--line)}
+  h3{font-size:1rem;margin:24px 0 6px;color:var(--acc)}
+  .sub{color:var(--dim);margin:0 0 22px}
+  a{color:var(--acc);text-decoration:none;border-bottom:1px dotted rgba(99,197,255,.35)}
+  a:hover{border-bottom-style:solid}
+  p{margin:9px 0}
+  ul{margin:8px 0 8px 20px;padding:0}
+  li{margin:5px 0}
+  code{background:#222732;padding:1px 5px;border-radius:4px;font-size:.86em}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:18px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .card b{display:block;font-size:1.35rem;color:var(--hot);font-variant-numeric:tabular-nums}
+  .card span{color:var(--dim);font-size:.83rem}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:.9rem}
+  th,td{padding:8px 9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:#1b1f28;color:var(--dim);font-size:.76rem;text-transform:uppercase;letter-spacing:.03em}
+  tbody tr:hover{background:#1a1e26}
+  td.num{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600;color:var(--hot)}
+  td.gpu{font-weight:600}
+  .peak{color:var(--warn)}
+  .note{color:var(--dim);font-size:.83rem}
+  .box{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--acc);
+       border-radius:8px;padding:12px 16px;margin:16px 0}
+  .box.warn{border-left-color:var(--warn)}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+  .controls input,.controls select{background:#1b1f28;border:1px solid var(--line);color:var(--fg);
+    border-radius:8px;padding:7px 10px;font:inherit;font-size:.88rem}
+  .controls input{min-width:210px}
+  button.grp{background:#1b1f28;border:1px solid var(--line);color:var(--dim);border-radius:8px;
+    padding:7px 12px;font:inherit;font-size:.85rem;cursor:pointer}
+  button.grp[aria-pressed="true"]{background:#243040;color:var(--fg);border-color:#3b5670}
+  th.sortable{cursor:pointer;user-select:none}
+  th.sortable:hover{color:var(--fg)}
+  .tag{display:inline-block;padding:1px 7px;border-radius:20px;font-size:.7rem;
+    border:1px solid var(--line);color:var(--dim);margin-left:6px;vertical-align:middle}
+  .tag.n{color:var(--warn);border-color:#4a3a1f}
+  tr.dep td{color:var(--old)}
+  tr.dep td.num{color:var(--old)}
+  tr.dep .badge{display:inline-block;padding:0 6px;border-radius:4px;font-size:.68rem;
+    background:#241f18;color:#c9a06a;border:1px solid #4a3a1f;margin-right:6px;letter-spacing:.02em}
+  footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--line);color:var(--dim);font-size:.84rem}
+  @media (max-width:640px){table{font-size:.82rem} th,td{padding:6px 5px}}
+</style>
+</head>
+<body>
+<main>
+
+<h1>Локальные LLM: что сколько токенов в секунду даёт</h1>
+<p class="sub">Три блока: сводка по <b>Qwen4-35B-A3B</b>, сводка по <b>Qwen3.8-Flash-Next</b> и интерактивная таблица
+<b>народных замеров</b> по другим картам и моделям — с ценой конфигурации и стоимостью одного tok/s.
+Собрано 19–20.12.2026 через локальный SearXNG + MCP.</p>
+
+<div class="cards">
+  <div class="card"><b id="k-rows">—</b><span>строк в базе замеров</span></div>
+  <div class="card"><b id="k-gpus">—</b><span>уникальных конфигураций железа</span></div>
+  <div class="card"><b id="k-best">—</b><span>лучшая цена за 1 tok/s</span></div>
+  <div class="card"><b id="k-dep">—</b><span>строк с устаревшими моделями</span></div>
+</div>
+
+<h2>1. Qwen4-35B-A3B</h2>
+<p>35B MoE / <b>3B активных</b> + 20B N-gram таблица + 2B MTP, вышла 04.12.2026, Apache 2.0
+(<a href="https://huggingface.co/Qwen/Qwen4-35B-A3B">карточка</a>). «A3B» не означает «маленькая»: полный чекпоинт ~56.8B / ~35 GB,
+часть экспертов живёт в RAM/SSD, и скорость определяется тем, сколько их влезло в VRAM и как часто в них попадание.
+Отсюда разброс в 2–4× на одном и том же железе.</p>
+<ul>
+  <li><b>Движок часто важнее карты:</b> та же 5090 Laptop — llama.cpp 157.3 → Strata 265.0 → Basalt NVFP4 344.0 tok/s.</li>
+  <li><b>MTP даёт +20…60 %</b> на плотных моделях, но на MoE иногда вредит (170HX: 134.8 без MTP против 125.6 с MTP-3).</li>
+  <li><b>Кэш экспертов</b> на 16–24 GB картах — до +46 % одним флагом.</li>
+  <li><b>Глубина контекста ест скорость:</b> 5060 Ti — 45–47 tok/s в коротком чате → 22–24 @180K.</li>
+</ul>
+
+<h3>NVIDIA</h3>
+<table>
+<thead><tr><th>Карта</th><th>Движок / квант</th><th>tok/s</th><th>Условия</th><th>Источник</th></tr></thead>
+<tbody>
+<tr><td class="gpu">RTX 4070 12 GB <span class="note">+ Xeon 2014</span></td><td>Strata 0.2.26, Q4_K_M</td><td class="num">104</td><td>llama.cpp на той же карте: 46.5</td><td><a href="https://wpnews.pro/news/qwen4-on-a-2014-xeon-reaches-104-tokens-per-second-strata-against-llama-cpp">wpnews</a></td></tr>
+<tr><td class="gpu">RTX 4070 SUPER 12 GB</td><td>Junie Local (Strata fork)</td><td class="num">167</td><td>префилл 4 410; RAM &lt; 20 GiB</td><td><a href="https://blog.jetbrains.com/junie/2026/12/qwen4-35b-junie-local/">JetBrains</a></td></tr>
+<tr><td class="gpu">RTX 4060 Ti 16 GB <span class="note">Ada, community build</span></td><td>Basalt + Hybrid MTP3</td><td class="num">114.3</td><td>без MTP: 65.7 @8K → 42.9 @512K</td><td><a href="https://github.com/lifeidle/Qwen4-35B-A3B-Benchmarks">матрица</a></td></tr>
+<tr><td class="gpu">RTX 4080 SUPER 16 GB</td><td>seppia, UD-IQ4_XS</td><td class="num">127.5</td><td>end-to-end 100.03</td><td><a href="https://github.com/lifeidle/Qwen4-35B-A3B-Benchmarks">матрица</a></td></tr>
+<tr><td class="gpu">RTX 5060 Ti 16 GB</td><td>Basalt NVFP4, 128K, 0% SSD</td><td class="num">100–155</td><td>до 180.4; префилл 1 625–3 174</td><td><a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/discussions/93">HF #93</a></td></tr>
+<tr><td class="gpu">RTX 5060 Ti 16 GB</td><td>llama.cpp UD-Q4_K_XL, 200K</td><td class="num">45–47</td><td>27–30 @100K, 22–24 @180K; кэш экспертов +46 %</td><td><a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/discussions/74">HF #74</a></td></tr>
+<tr><td class="gpu">RTX 5070 Ti 16 GB</td><td>Junie Local (Strata fork)</td><td class="num">324</td><td>префилл 6 869</td><td><a href="https://blog.jetbrains.com/junie/2026/12/qwen4-35b-junie-local/">JetBrains</a></td></tr>
+<tr><td class="gpu">RTX 5070 Ti 16 GB</td><td>Strata fork, UD-IQ3_XXS + MTP</td><td class="num">180.2</td><td>128K, медиана; llama.cpp из коробки: 3.1 → 160.1 после настройки</td><td><a href="https://llamaperf.com/report/93582c93-a393-4de3-b35c-5099193a74f0">llamaperf</a></td></tr>
+<tr><td class="gpu">RTX 5080 16 GB</td><td>llama.cpp, UD-IQ2_XXS / IQ1_M</td><td class="num">~120</td><td>128K; 1-бит: ~89 @262K</td><td><a href="https://huggingface.co/Jfish123/Qwen4-35B-A3B-Smart-16GB-GGUF">Jfish123</a></td></tr>
+<tr><td class="gpu">RTX 3090 24 GB</td><td>llama.cpp, UD-IQ4_XS</td><td class="num">109.6</td><td>база; с <code>--n-cpu-moe 4</code> 43.6 → 70.1 (MTP2)</td><td><a href="https://github.com/UnsignedChad/qwen4-freetoken-mtp">FreeToken</a></td></tr>
+<tr><td class="gpu">RTX 3090 24 GB</td><td>inference.rs / FreeToken</td><td class="num">198–265</td><td>141 → 189 (MTP2) → 265 (DFlash2)</td><td><a href="https://llamaperf.com/report/94929935-5e8d-4b59-9d07-98228a99f368">llamaperf</a></td></tr>
+<tr><td class="gpu">RTX 3090 24 GB</td><td>Junie Local</td><td class="num">321</td><td>RAM &lt; 20 GiB на длинном контексте</td><td><a href="https://blog.jetbrains.com/junie/2026/12/qwen4-35b-junie-local/">JetBrains</a></td></tr>
+<tr><td class="gpu">RTX 4090 24 GB</td><td>llama.cpp, UD-Q4_K_XL + MTP1</td><td class="num">149.6</td><td>префилл 5 233 @32K</td><td><a href="https://llamaperf.com/report/5e26a1ef-0321-4e6a-b057-3aef937a5cdf">llamaperf</a></td></tr>
+<tr><td class="gpu">RTX 4090 24 GB</td><td>seppia, UD-IQ4_XS + DFlash2</td><td class="num peak">854.3 ⚠ пик</td><td>короткие промпты; 1M контекста = 23.0 GiB</td><td><a href="https://github.com/sfumato-ai/seppia">seppia</a></td></tr>
+<tr><td class="gpu">RTX 4090D 24 GB</td><td>Strata 0.2.27</td><td class="num">167.7</td><td>диалог 132–143; llama.cpp на карте: 53–63</td><td><a href="https://mp.weixin.qq.com/s?__biz=MzAxNDMyODIzNA==&amp;mid=2453330553&amp;idx=1&amp;sn=0d2a00ebe72030090615618856dbce3b">замер</a></td></tr>
+<tr><td class="gpu">RTX 5090 Laptop 24 GB</td><td>llama.cpp / Strata / Basalt</td><td class="num">157 / 265 / 344</td><td>тот же ноутбук, три движка</td><td><a href="https://github.com/lifeidle/Qwen4-35B-A3B-5090-Laptop-24GB">自测仓库</a></td></tr>
+<tr><td class="gpu">RTX 5090 32 GB</td><td>llama.cpp UD-Q4_K_XL + MTP</td><td class="num">224</td><td>код; все эксперты резидентны</td><td><a href="https://unsloth.ai/docs/models/qwen4">Unsloth</a></td></tr>
+<tr><td class="gpu">RTX 5090 32 GB</td><td>Basalt NVFP4 + MTP</td><td class="num">351 / 439</td><td>диалог / structured</td><td><a href="https://github.com/jesdga95/basalt/pull/1263">PR #1263</a></td></tr>
+<tr><td class="gpu">RTX 5090 32 GB</td><td>Magnitude, NVFP4 + DFlash2</td><td class="num peak">710 ⚠ пик</td><td>эксперты со SSD; авторский замер</td><td><a href="https://wccftech.com/alibabas-free-qwen4-ai-now-runs-at-a-blistering-710-tokens-per-second-on-an-rtx-5090-while-even-the-rtx-3060-manages-77/">wccftech</a></td></tr>
+<tr><td class="gpu">RTX 2080 Ti 22 GB <span class="note">мод памяти</span></td><td>llama.cpp, 4-bit</td><td class="num">69.0</td><td>медиана; 2–3 карты со Strata: 70.8–86.6</td><td><a href="https://llamaperf.com/gpu/rtx-2080-ti-22gb">llamaperf</a></td></tr>
+</tbody>
+</table>
+
+<h3>AMD и Intel</h3>
+<table>
+<thead><tr><th>Карта</th><th>Движок / квант</th><th>tok/s</th><th>Условия</th><th>Источник</th></tr></thead>
+<tbody>
+<tr><td class="gpu">RX 7600 8 GB <span class="note">+ 32–60 GB RAM</span></td><td>llama.cpp HIP, Q4_K_XL</td><td class="num">24–31</td><td>префилл 394</td><td><a href="https://github.com/lifeidle/Qwen4-35B-A3B-Benchmarks">матрица</a></td></tr>
+<tr><td class="gpu">RX 9060 XT 16 GB <span class="note">gfx1200</span></td><td>Strata, UD-IQ4_XS (20.5 GB — НЕ влезает)</td><td class="num">58.0</td><td>128K; быстрее «вмещающего» Compact (49.7) и вдвое точнее</td><td><a href="https://github.com/Niko1221/Strata/issues/8992">#8992</a></td></tr>
+<tr><td class="gpu">RX 9060 XT 16 GB</td><td>llama.cpp Vulkan, UD-IQ2_XXS</td><td class="num">79.5</td><td>короткий контекст; на 128K — 21.4</td><td><a href="https://github.com/Niko1221/Strata/issues/8992">#8992</a></td></tr>
+<tr><td class="gpu">Radeon AI PRO R9700 32 GB</td><td>hrx-loom 0.3.0, Q4_K_M, MTP=3</td><td class="num">191</td><td>Linux/Windows, Threadripper PRO</td><td><a href="https://www.amd.com/en/blogs/2026/run-qwen4-35b-a3b-on-amd-ryzen-ai-max-agentic-and-pcs-radeon-gpus.html">AMD</a></td></tr>
+<tr><td class="gpu">Arc Pro B70 32 GB</td><td>SYCL + llama.cpp</td><td class="num">74</td><td>Qwen3.6 MoE; см. таблицу замеров ниже</td><td><a href="https://www.reddit.com/r/LocalLLM/comments/1suehhu/comment/oihnoxm/">r/LocalLLM</a></td></tr>
+</tbody>
+</table>
+
+<h3>Единая память и ARM-платформы</h3>
+<table>
+<thead><tr><th>Платформа</th><th>Движок / квант</th><th>tok/s</th><th>Условия</th><th>Источник</th></tr></thead>
+<tbody>
+<tr><td class="gpu">Ryzen AI Max+ PRO 395 128 GB</td><td>hrx-loom, Q4_K_M, MTP=3</td><td class="num">92</td><td>Linux; Windows на Ryzen AI Max — до 79</td><td><a href="https://www.amd.com/en/blogs/2026/run-qwen4-35b-a3b-on-amd-ryzen-ai-max-agentic-and-pcs-radeon-gpus.html">AMD</a></td></tr>
+<tr><td class="gpu">RTX Spark N1X 64 GB</td><td>Emerald v0.4.0</td><td class="num">208–213</td><td>код; проза 98–109; 47–50 Вт</td><td><a href="https://forums.developer.nvidia.com/t/391223">форум NVIDIA</a></td></tr>
+<tr><td class="gpu">DGX Spark GB10 128 GB</td><td>vLLM / SGLang NVFP4</td><td class="num">48–49</td><td>1 поток; 4 паралл. → 140.9</td><td><a href="https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark">репозиторий</a></td></tr>
+<tr><td class="gpu">Mac M5 Ultra 96 GB</td><td>Strata Metal, UD-IQ4_XS</td><td class="num">~150</td><td>с MTP 147–230</td><td><a href="https://github.com/Niko1221/Strata/pull/7774">PR #7774</a></td></tr>
+<tr><td class="gpu">Mac M5 Max 128 GB</td><td>MLX 4-bit</td><td class="num">69–75</td><td>префилл 2 711–3 977</td><td><a href="https://unsloth.ai/docs/models/qwen4">Unsloth</a></td></tr>
+<tr><td class="gpu">Mac M4 Pro</td><td>4-bit GGUF, Ollama</td><td class="num">60–77</td><td>замер до v0.40.23/24</td><td><a href="https://www.alekseialeinikov.com/en/blog/topics/ai/qwen-4-35b-a3b-explained-benchmarks-vram-local-setup">разбор</a></td></tr>
+<tr><td class="gpu">Mac M2 Max 64 GB</td><td>oMLX, oQ4e + MTP</td><td class="num">73.1</td><td>@1K; 53.1 @4K</td><td><a href="https://omlx.ai/benchmarks/performance/4lksohfl">oMLX</a></td></tr>
+<tr><td class="gpu">Mac mini M4 16 GB</td><td>llama.cpp, UD-IQ2_XXS</td><td class="num">31</td><td>16K; нижняя граница Mac</td><td><a href="https://github.com/lifeidle/Qwen4-35B-A3B-Benchmarks">матрица</a></td></tr>
+</tbody>
+</table>
+
+<h3>Мультитейлово, сервер и CPU</h3>
+<table>
+<thead><tr><th>Конфигурация</th><th>Движок</th><th>tok/s</th><th>Условия</th><th>Источник</th></tr></thead>
+<tbody>
+<tr><td class="gpu">2× RTX 5060 Ti 16 GB</td><td>Strata / vLLM / llama.cpp</td><td class="num">153 / 147 / 135</td><td>233K промпт за 38 с</td><td><a href="https://gshell.dev/blog/qwen4-35b-rtx-5060-ti/">gshell.dev</a></td></tr>
+<tr><td class="gpu">2× RTX 5070 Ti 16 GB <span class="note">P2P выключен</span></td><td>кастомный TP=2</td><td class="num">251.7</td><td>пик 288.8; без MTP 175.0 против 112.8 у стока</td><td><a href="https://dev.to/keithval/2888-toks-on-2x-rtx-5070-ti-a-custom-tp2-for-qwen4-35b-a3b-where-p2p-is-blocked-3ffb">dev.to</a></td></tr>
+<tr><td class="gpu">2× RTX 3090 48 GB</td><td>vLLM FP8 TP2 + MTP3</td><td class="num">202.8</td><td>DFlash2 для кода 329.4</td><td><a href="https://llamaperf.com/report/ff85ada4-b70f-41a4-8570-09ee351b8923">llamaperf</a></td></tr>
+<tr><td class="gpu">CMP 170HX 64 GB <span class="tag n">разблокирована</span></td><td>vLLM 0.27.1, AWQ 4-bit</td><td class="num">134.8</td><td>16 агентов → 1 261; KV 3.16M; TP=2 — ловушка (P2P вырезан)</td><td><a href="https://github.com/dl4rce/cmp-170hx-inference-lab">лаборатория</a></td></tr>
+<tr><td class="gpu">A100 80 GB <span class="note">sm_80</span></td><td>vLLM, FP8 + Humming MoE</td><td class="num">200–328</td><td>98 stock; MTP3 + NVFP4 draft-head 234; FP8 KV быстрее NVFP4</td><td><a href="https://github.com/snailbrainx/qwen4-35b-sm80">sm80-патчи</a></td></tr>
+<tr><td class="gpu">3× V100 16 GB</td><td>Strata, UD-Q4_K_M</td><td class="num">104.3</td><td>1M контекста</td><td><a href="https://github.com/Niko1221/Strata/pull/7774">PR #7774</a></td></tr>
+<tr><td class="gpu">MI355X</td><td>TokenSpeed MXFP4</td><td class="num">673</td><td>на пользователя; SGLang BF16+EAGLE 494.3</td><td><a href="https://github.com/lightseekorg/tokenspeed/pull/4173">PR #4173</a></td></tr>
+<tr><td class="gpu">B200</td><td>llama.cpp, UD-IQ4_XS</td><td class="num">172.3</td><td>токарная точка для тестов квантов</td><td><a href="https://unsloth.ai/docs/models/qwen4">Unsloth</a></td></tr>
+<tr><td class="gpu">EPYC 9454P, 546 GB/s</td><td>llama.cpp, MoE 30B</td><td class="num">63</td><td>плотная 70B Q4 на 12 каналах: ~7 tok/s</td><td><a href="https://runaihome.com/blog/cpu-vs-gpu-llm-inference-home-lab-2026/">runaihome</a></td></tr>
+</tbody>
+</table>
+
+<h2>2. Qwen3.8-Flash-Next</h2>
+<p>Открытый превью-релиз архитектуры, на которой построен Qwen4
+(<a href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next">карточка</a>, 23.11.2026). Это <b>180B параметров при 6B активных</b>:
+125B языковой ствол + <b>51B n-gram таблица</b> (20 млн биграмм и триграмм на 2-м слое) + 4B MTP. 512 экспертов, на токен маршрутизируется 10 + 1 общий.
+Контекст 262 144 нативно, до 1M через YaRN. QSA + Gated DeltaNet в соотношении 3:1.</p>
+
+<div class="box warn">
+<b>Главная ловушка модели.</b> 6B активных — это про арифметику на токен, а не про размер. Резидентность определяют 180B:
+FP8-чекпоинт <b>172.78 GiB</b>, BF16 — <b>335.28 GiB</b>. Это 28.8 GiB VRAM на каждый миллиард активных параметров.
+Все 512 экспертов должны быть адресуемы, даже если токен до них не дошёл
+(<a href="https://inferya.com/guides/qwen38-flash-next-vram-requirements/">разбор</a>).
+</div>
+
+<h3>Что замерено</h3>
+<table>
+<thead><tr><th>Конфигурация</th><th>Движок / квант</th><th>tok/s</th><th>Условия</th><th>Источник</th></tr></thead>
+<tbody>
+<tr><td class="gpu">H200 (сервер)</td><td>vLLM, FP8, TEP8</td><td class="num">57 731</td><td>на GPU при 50 tok/s на пользователя; $0.006 / млн токенов</td><td><a href="https://inferencex.semianalysis.com/run/qwen-3-8-flash-next-on-h200">InferenceX</a></td></tr>
+<tr><td class="gpu">6× RTX 3090 (48→144 GB)</td><td>vLLM</td><td class="num">57 solo</td><td>206 tok/s агрегатом на 7 пользователей; префилл 6 500; 262K у всех</td><td><a href="https://www.reddit.com/r/LocalLLaMA/comments/1x3wjzf/qwen38flashnext_on_six_3090s_with_vllm_7_users_at/">r/LocalLLaMA</a></td></tr>
+<tr><td class="gpu">RTX 5090 32 GB</td><td>Strata / IQ3_S</td><td class="num">90–155.7</td><td>155.7 при 256K контекста</td><td><a href="https://vramcalculator.com/strata-engine/">vramcalc</a></td></tr>
+<tr><td class="gpu">2× RTX 4090</td><td>Strata</td><td class="num">271</td><td>один поток; префилл 6 553</td><td><a href="https://www.glukhov.org/llm-hosting/strata/strata-qwen3-8-flash-next-quickstart/">quickstart</a></td></tr>
+<tr><td class="gpu">RTX PRO 6000</td><td>Strata</td><td class="num">240</td><td>—</td><td><a href="https://vramcalculator.com/strata-engine/">vramcalc</a></td></tr>
+<tr><td class="gpu">2× RTX 5070 Ti 16 GB</td><td>Strata 0.1.40.3, IQ3_S, 262K</td><td class="num">70.9 → 71.1</td><td>при промпте 4K / 32K / 128K; префилл 869 → 1 627; иглы 6/6</td><td><a href="https://github.com/Niko1221/Strata/issues/4610">#4610</a></td></tr>
+<tr><td class="gpu">2× RTX 2080 Ti 22 GB <span class="note">мод памяти</span></td><td>Strata, IQ3_S, layer split</td><td class="num">70.8</td><td>262K контекста, 3 слота, int8 KV; 3 карты → 86.6; префилл до 1 265</td><td><a href="https://llamaperf.com/gpu/rtx-2080-ti-22gb">llamaperf</a></td></tr>
+<tr><td class="gpu">RTX 5070 12 GB</td><td>llama.cpp, UD-IQ3_XXS</td><td class="num">88.1</td><td>медиана; разброс коротких прогонов 76.2–134.9</td><td><a href="https://llamaperf.com/model/qwen3-8">llamaperf</a></td></tr>
+<tr><td class="gpu">24 GB GPU + 96 GB RAM</td><td>Strata, UD-IQ4_XS</td><td class="num">71–73</td><td>занимает 23 GiB VRAM + 65 GiB RAM + 120 GiB диска; с «размышлением» до ~100, но ожидание до 90 с</td><td><a href="https://www.olares.com/blog/run-qwen3-8-flash-next-24gb-gpu/">Olares</a></td></tr>
+<tr><td class="gpu">RTX 4090 + 32 GB DDR5</td><td>Strata, IQ2_XS</td><td class="num">—</td><td>512K контекста при 50 GB VRAM+RAM суммарно</td><td><a href="https://www.reddit.com/r/LocalLLM/comments/1wxlo4n/qwen38flashnext_iq2_xs_single_4090_32gb_ddr5_512k/">r/LocalLLM</a></td></tr>
+<tr><td class="gpu">DGX Spark GB10 128 GB</td><td>SGLang, NVFP4 + FP8-гибрид</td><td class="num">44.3</td><td>65 536 контекста; без FP8-конверсии 34.4; ×8 окно стоит 1.7 % шага</td><td><a href="https://github.com/albond/SingleSpark-Qwen3.8-Flash-Next">SingleSpark</a></td></tr>
+<tr><td class="gpu">GTX 1080 Ti 11 GB <span class="note">sm_61</span></td><td>Strata 0.1.41 (сборка под Pascal), IQ3_S</td><td class="num">35.0</td><td>layer split; префилл 350–558; иглы 6/6</td><td><a href="https://github.com/Niko1221/Strata/blob/main/docs/COMMUNITY_BENCHMARKS.md">COMMUNITY_BENCHMARKS</a></td></tr>
+<tr><td class="gpu">Старый ПК: DDR4-2400 + 1 GPU</td><td>Strata, IQ2_XS</td><td class="num">11–15</td><td>177B-модель на бюджетном железе</td><td><a href="https://www.reddit.com/r/LocalLLaMA/comments/1wwggwt/qwen38flashnext_177b_running_at_1115_toks_on_a/">r/LocalLLaMA</a></td></tr>
+<tr><td class="gpu">Strix Halo (Ryzen AI Max)</td><td>Halogen Flash Server</td><td class="num">~53</td><td>см. таблицу народных замеров ниже</td><td>—</td></tr>
+</tbody>
+</table>
+
+<h3>Выводы по Flash-Next</h3>
+<ul>
+  <li><b>Это модель для «много памяти, мало вычислений».</b> Один поток на H200 даёт 50 tok/s, но 57 731 tok/s агрегатом с GPU — то есть машина почти вся про масштабирование, а не про скорость одного человека.</li>
+  <li><b>На GPU-кластере есть неочевидный отказ:</b> обычный TP8 не работает с FP8-чекпоинтом — 128-широкие блоки квантования не делятся тензорно. Нужен TEP8 (TP + EP); pipeline parallelism тоже не вариант, у n-gram слоя нет PP-реализации. TP2 на GB300 — это пол, а не цель; рекомендация авторов — TP4.</li>
+  <li><b>Оффлоад n-gram таблицы требует ≥51 GB host RAM</b> сверх VRAM, и сейчас работает только на NVIDIA (<code>VLLM_PLE_CPU_OFFLOAD=1</code>).</li>
+  <li><b>На消费者-железе живёт только через Strata/кванты IQ2–IQ4</b> с экспертным кэшем в RAM — отсюда 70 tok/s на двух 5070 Ti и даже 35 tok/s на Pascal 11 GB. Но 4-бит и ниже — это уже заметная потеря качества.</li>
+  <li><b>Смысл превью подтвердился:</b> Qwen4-35B-A3B — та же схема (n-gram + MTP + QSA), но в 3.5 раза компактнее по резидентности. Если Flash-Next не влезает, а идея нравится — смотрите Qwen4 из блока выше.</li>
+</ul>
+
+<h2>3. Народные замеры: карта × модель × деньги</h2>
+<p class="note">Цены — рубли, как в исходной подборке; курс <span id="rate"></span> ₽/$ зафиксирован вручную (не биржевой).
+«Цена за tok/s» = цена конфигурации / метрика «сколько стоит единица скорости».
+Строки с пометкой <span class="badge">DEPRECATED</span> — модели прошлого поколения (Qwen3.5/3.6, DeepSeek-R1, gpt-oss): их результаты сохранены для полноты, но сравнивать их с Current-моделями некорректно.</p>
+
+<div class="controls">
+  <input id="q" type="search" placeholder="Фильтр: модель, движок, карта…" aria-label="Поиск">
+  <select id="vend" aria-label="Производитель">
+    <option value="">Все вендоры</option><option>NVIDIA</option><option>AMD</option><option>Intel</option>
+  </select>
+  <button class="grp" id="cur-rub" aria-pressed="true">₽</button>
+  <button class="grp" id="cur-usd" aria-pressed="false">$</button>
+  <button class="grp" id="dep" aria-pressed="false">только актуальные</button>
+  <span class="note" id="count"></span>
+</div>
+
+<table id="bench">
+<thead><tr>
+  <th class="sortable" data-s="gpu">Конфигурация</th>
+  <th class="sortable" data-s="vram">Память</th>
+  <th class="sortable" data-s="model">Модель</th>
+  <th class="sortable" data-s="env">Движок</th>
+  <th class="sortable" data-s="perf">tok/s ↓</th>
+  <th class="sortable" data-s="price">Цена</th>
+  <th class="sortable" data-s="cost">Цена за tok/s</th>
+  <th>Комментарий автора</th>
+</tr></thead>
+<tbody></tbody>
+</table>
+
+<h2>Что это значит при покупке</h2>
+<div class="box">
+<ul>
+  <li><b>Считайте не гигабайты, а compute capability.</b> sm_75+ обязателен для vLLM; FP8 появился только с sm_89 (Ada), FP4 — с Blackwell. Отсюда «медленная A100» и «NVFP4 KV медленнее FP8 KV на Ampere».</li>
+  <li><b>Активные параметры ≠ требования к памяти.</b> Главный урок обеих MoE-моделей чата: 3B активных у Qwen4 — 56.8B резидентно; 6B у Flash-Next — 180B.</li>
+  <li><b>Две карты среднего уровня почти всегда выгоднее одной топовой:</b> 2× 5060 Ti и 2× 5070 Ti обходят одиночную 4090.</li>
+  <li><b>Дешёвый объём сегодня — моды и разблокировки:</b> 2080 Ti → 22 GB (sm_75, vLLM работает) и CMP 170HX → 64 GB.</li>
+  <li><b>Не доверяйте пиковым цифрам.</b> Ячейки с ⚠ — короткие промпты со спекулятивной декодировкой. Приёмка MTP на синтетике 99 %, на разнообразных задачах 57–66 %.</li>
+  <li><b>Цены на б/у VRAM двигаются:</b> 3090 — $749 (апрель) против $1,500–1,725 (декабрь).</li>
+</ul>
+</div>
+
+<div class="box warn">
+  <b>О методике.</b> Почти все числа — сообщественные прогоны с разной длиной промпта, thinking on/off, глубиной MTP и числом одновременных запросов.
+  Корректно сравнивать только строки внутри одного эксперимента; между источниками сопоставим порядок величин.
+  Единственное, что измерено локально, — доступность источников.
+</div>
+
+<h2>Источники</h2>
+<ul>
+  <li><a href="https://github.com/lifeidle/Qwen4-35B-A3B-Benchmarks">lifeidle/Qwen4-35B-A3B-Benchmarks</a>, <a href="https://github.com/Niko1221/Strata/issues/8992">Strata #8992</a>, <a href="https://github.com/Niko1221/Strata/blob/main/docs/COMMUNITY_BENCHMARKS.md">Strata COMMUNITY_BENCHMARKS</a></li>
+  <li><a href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next">Qwen3.8-Flash-Next</a>, <a href="https://akash.network/the-bid/qwen3-8-flash-next-architecture-gpu-requirements/">akash</a>, <a href="https://inferya.com/guides/qwen38-flash-next-vram-requirements/">inferya</a>, <a href="https://inferencex.semianalysis.com/run/qwen-3-8-flash-next-on-h200">InferenceX</a></li>
+  <li><a href="https://blog.jetbrains.com/junie/2026/12/qwen4-35b-junie-local/">JetBrains Junie</a>, <a href="https://unsloth.ai/docs/models/qwen4">Unsloth</a>, <a href="https://www.amd.com/en/blogs/2026/run-qwen4-35b-a3b-on-amd-ryzen-ai-max-agentic-and-pcs-radeon-gpus.html">AMD</a> — вендорские замеры</li>
+  <li><a href="https://llamaperf.com/">llamaperf</a>, <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/discussions/74">HF #74</a>/<a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/discussions/93">#93</a>, <a href="https://www.olares.com/blog/run-qwen3-8-flash-next-24gb-gpu/">Olares</a>, <a href="https://github.com/albond/SingleSpark-Qwen3.8-Flash-Next">SingleSpark</a></li>
+  <li><a href="https://github.com/dl4rce/cmp-170hx-inference-lab">cmp-170hx-inference-lab</a>, <a href="https://github.com/snailbrainx/qwen4-35b-sm80">sm80-патчи</a>, <a href="https://insiderllm.com/guides/used-server-gpus-local-ai/">insiderllm</a>, <a href="https://runaihome.com/blog/cpu-vs-gpu-llm-inference-home-lab-2026/">runaihome</a></li>
+  <li>Народные замеры — из <code>data.js</code> проекта LLM-site-git (подборка постов Reddit с ценами в ₽)</li>
+</ul>
+
+<footer>
+  Страница самодостаточна: данных из сети не тянет, вёрстка и скрипты внутри файла.
+  Фильтр, сортировка, отметки deprecated и переключатель валют работают без сборки. Обновлено 20.12.2026.
+</footer>
+
+</main>
+<script>
+const RUB_PER_USD = 100;
+const ROWS = [
+ {gpu:"2× AMD Radeon RX 9070 XT",v:"AMD",price:130000,vram:"2 × 16 GB",date:"2026-05",env:"llama.cpp, tensor",model:"Qwen3.6 35B",perf:100,cost:1300,src:"https://www.reddit.com/r/ROCm/comments/1tgiyjn/comment/ompf8fu/",note:{ru:"полный контекст",en:"full context"}},
+ {gpu:"2× AMD Radeon RX 9070 XT",v:"AMD",price:130000,vram:"2 × 16 GB",date:"2026-05",env:"llama.cpp, tensor",model:"Qwen3.6 27B Q4",perf:30,cost:4333.33,src:"https://www.reddit.com/r/ROCm/comments/1tgiyjn/comment/ompf8fu/",note:{ru:"без MTP",en:"no MTP"}},
+ {gpu:"2× AMD Radeon AI PRO R9700",v:"AMD",price:300000,vram:"2 × 32 GB",date:"2026-06",env:"llama.cpp b9491",model:"Qwen3.6-27B Q8_0 dense + MTP",perf:32.2,cost:9316.77,src:"https://www.reddit.com/r/LocalLLaMA/comments/1txjj5e/comment/opx9n25/",note:{ru:"автор также тестировал снижение теплопакета и писк дросселей",en:"lower power limits and coil whine"}},
+ {gpu:"Intel Arc Pro B70",v:"Intel",price:97460,vram:"32 GB",date:"2026-04",env:"SYCL + llama.cpp",model:"Qwen3.6 MoE",perf:74,cost:1317.03,src:"https://www.reddit.com/r/LocalLLM/comments/1suehhu/comment/oihnoxm/",note:{ru:"есть подробное описание разгона",en:"overclocking write-up"}},
+ {gpu:"Intel Arc Pro B70",v:"Intel",price:97460,vram:"32 GB",date:"",env:"Vulkan",model:"Qwen3.6-35B-A3B-UD-Q4_K_XL",perf:45,cost:2165.78,src:"",note:""},
+ {gpu:"Intel Arc Pro B70",v:"Intel",price:97460,vram:"32 GB",date:"",env:"",model:"Qwen3.6 35B",perf:53,cost:1838.87,src:"",note:""},
+ {gpu:"NVIDIA GeForce RTX 5090",v:"NVIDIA",price:340000,vram:"32 GB",date:"",env:"llama.cpp",model:"Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf",perf:194,cost:1752.58,src:"https://github.com/ggml-org/llama.cpp/discussions/19890",note:{ru:"без MTP",en:"no MTP"}},
+ {gpu:"AMD Radeon AI PRO R9700",v:"AMD",price:150000,vram:"32 GB",date:"2025-02",env:"llama.cpp",model:"",perf:127.4,cost:1177.39,src:"",note:{ru:"очень подробно описана методика теста",en:"methodology documented"}},
+ {gpu:"AMD Radeon Strix Halo (Ryzen AI Max)",v:"AMD",price:335000,vram:"128 GB",date:"2026-01",env:"Vulkan (amdvlk)",model:"gpt-oss-120b-mxfp4",perf:53.45,cost:6267.54,src:"https://www.reddit.com/r/LocalLLaMA/comments/1qfk2ky/comment/o09sphc/",note:""},
+ {gpu:"AMD Radeon Strix Halo (Ryzen AI Max)",v:"AMD",price:335000,vram:"128 GB",date:"2026-03",env:"FastFlowLM, NPU",model:"gpt-oss:20b",perf:19,cost:17631.58,src:"https://www.reddit.com/r/LocalLLaMA/comments/1rj3i8m/strix_halo_npu_performance_compared_to_gpu_and/",note:{ru:"только NPU — можно нагрузить параллельно с GPU",en:"NPU only, usable alongside the GPU"}},
+ {gpu:"AMD Radeon Strix Halo (Ryzen AI Max)",v:"AMD",price:335000,vram:"128 GB",date:"2026-03",env:"FastFlowLM, iGPU",model:"gpt-oss:20b",perf:75.6,cost:4431.22,src:"",note:""},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-07",env:"llama.cpp b9858, CUDA 13.3",model:"Gemma 4 12B IT QAT Q4_0",perf:50.3,cost:1789.26,src:"https://www.reddit.com/r/LocalLLM/comments/1umw7vj/dual_5060_ti_16_gb_llm_inference_performance/",note:{ru:"сравнивал одну карту, две и split",en:"single, dual and split compared"}},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-07",env:"llama.cpp, -sm spl",model:"Qwen3.5 9B Q4_K_M",perf:102.6,cost:877.19,src:"",note:{ru:"тонкая настройка под задачу CODE",en:"tuned for a code task"}},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-07",env:"",model:"Qwen3.5 9B Q8_0",perf:72.8,cost:1236.26,src:"",note:""},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-07",env:"",model:"Qwen3.6 27B Q4_K_M",perf:37.8,cost:2380.95,src:"",note:""},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-07",env:"",model:"Qwen3.6 27B Q6_K",perf:30.5,cost:2950.82,src:"",note:""},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-07",env:"",model:"Gemma 4 26B A4B MoE Q4_K_M",perf:97.3,cost:924.97,src:"",note:""},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-07",env:"",model:"Qwen3.6 35B A3B MoE Q4_K_M",perf:119.3,cost:754.40,src:"",note:""},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-07",env:"",model:"Gemma 4 31B IT Q5_K_XL",perf:29.5,cost:3050.85,src:"",note:""},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-05",env:"",model:"27B Q4_K_M",perf:20,cost:4500,src:"https://www.reddit.com/r/LocalLLaMA/comments/1t56tof/comment/ok7qxsy/",note:""},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-05",env:"LM Studio",model:"35B MoE Q6_K_M",perf:80,cost:1125,src:"https://www.reddit.com/r/LocalLLaMA/comments/1t56tof/comment/ok7qxsy/",note:{ru:"без дополнительных настроек",en:"stock settings"}},
+ {gpu:"2× NVIDIA RTX 5060 Ti",v:"NVIDIA",price:90000,vram:"2 × 16 GB",date:"2026-05",env:"",model:"Qwen 27B Q5_K_M",perf:70,cost:1285.71,src:"https://www.reddit.com/r/LocalLLM/comments/1tkgcrz/5070_ti_16gb_5060_ti_vs_r9700_32gb_for_qwen_36_27b/",note:{ru:"78 t/s на нулевом контексте, 55 при 12k, 40–45 при 100k",en:"78 → 55 @12k → 40–45 @100k"}},
+ {gpu:"NVIDIA RTX 5070 Ti + RTX 5060 Ti",v:"NVIDIA",price:135000,vram:"2 × 16 GB",date:"2026-05",env:"",model:"Qwen 27B Q6, KV Q8, 100k ctx",perf:50,cost:2700,src:"https://www.reddit.com/r/LocalLLM/comments/1tkgcrz/comment/on919vp/",note:{ru:"3-token MTP",en:"3-token MTP"}},
+ {gpu:"NVIDIA RTX 5070 Ti + RTX 5060 Ti",v:"NVIDIA",price:135000,vram:"2 × 16 GB",date:"2026-05",env:"llama.cpp MTP",model:"Qwen3.6 27B Q4, 128k ctx",perf:50,cost:2700,src:"https://www.reddit.com/r/LocalLLM/comments/1tkgcrz/comment/oncgdsr/",note:""},
+ {gpu:"AMD Radeon AI PRO R9700",v:"AMD",price:150000,vram:"32 GB",date:"2026-06",env:"Ollama",model:"Qwen3.5 MoE 35B-A3B Q4_K_M",perf:117.85,cost:1272.80,src:"https://www.reddit.com/r/LocalLLM/comments/1ue6u0c/amd_radeon_ai_pro_r9700_performance/",note:{ru:"ROCm всё ещё медленнее Vulkan",en:"ROCm still trails Vulkan"}},
+ {gpu:"AMD Radeon AI PRO R9700",v:"AMD",price:150000,vram:"32 GB",date:"2026-02",env:"Ollama",model:"deepseek-r1:14b",perf:53.52,cost:2802.69,src:"https://hostkey.com/blog/142-benchmarking-the-radeon-ai-pro-r9700-amds-red-team-buys-into-on-device-ai/",note:""},
+ {gpu:"AMD Radeon AI PRO R9700",v:"AMD",price:150000,vram:"32 GB",date:"2026-02",env:"Ollama",model:"deepseek-r1:32b",perf:26.29,cost:5705.59,src:"",note:""},
+ {gpu:"AMD Radeon AI PRO R9700",v:"AMD",price:150000,vram:"32 GB",date:"2026-02",env:"Ollama",model:"gpt-oss:20b",perf:102.4,cost:1464.84,src:"",note:""},
+ {gpu:"NVIDIA RTX A5000",v:"NVIDIA",price:285000,vram:"24 GB",date:"2026-02",env:"Ollama",model:"deepseek-r1:14b",perf:53.15,cost:5362.18,src:"",note:""},
+ {gpu:"NVIDIA RTX A5000",v:"NVIDIA",price:285000,vram:"24 GB",date:"2026-02",env:"Ollama",model:"deepseek-r1:32b",perf:25.77,cost:11059.37,src:"",note:""},
+ {gpu:"NVIDIA RTX A5000",v:"NVIDIA",price:285000,vram:"24 GB",date:"2026-02",env:"Ollama",model:"gpt-oss:20b",perf:119.46,cost:2385.74,src:"",note:""},
+ {gpu:"NVIDIA GeForce RTX 5090",v:"NVIDIA",price:330000,vram:"32 GB",date:"2026-02",env:"Ollama",model:"deepseek-r1:32b",perf:65.38,cost:5047.42,src:"",note:""},
+ {gpu:"AMD RX 9070 XT + RX 9060 XT",v:"AMD",price:101000,vram:"2 × 16 GB",date:"2026-05",env:"Ollama",model:"27B Q4 + MTP",perf:35,cost:2885.71,src:"https://www.reddit.com/r/LocalLLM/comments/1tkgcrz/comment/onbifvf/",note:""},
+ {gpu:"NVIDIA RTX 5060 Ti",v:"NVIDIA",price:48000,vram:"16 GB",date:"2026-08",env:"Ollama",model:"Qwen3.8 27B",perf:19,cost:2526.32,src:"https://www.reddit.com/r/LocalLLM/comments/1vw49t5/qwen3827b_on_a_single_rtx_5060_ti_16gb/",note:""},
+ {gpu:"NVIDIA CMP 170HX",v:"NVIDIA",price:120000,vram:"64 GB",date:"2026-08",env:"Ollama",model:"Qwen3.8 27B",perf:84,cost:1428.57,src:"https://www.reddit.com/r/LocalLLM/comments/1vbrln7/i_unlocked_a_800_mining_gpu_into_a_64gb/",note:{ru:"перешитая майнинг-карта: 64 GB и 256k контекста",en:"reflashed mining card: 64 GB, 256k ctx"}},
+ {gpu:"NVIDIA RTX 3090",v:"NVIDIA",price:80000,vram:"24 GB",date:"2026-08",env:"Ollama",model:"Qwen3.8 27B UD-Q4_K_XL",perf:75,cost:1066.67,src:"https://www.reddit.com/r/LocalLLM/comments/1vvxdr4/75_toks_in_rtx_3090_with_90k_context_q4ud_k_xl/",note:""},
+ {gpu:"AMD Radeon AI PRO R9700",v:"AMD",price:150000,vram:"32 GB",date:"2026-08",env:"Ollama",model:"Qwen3.8 27B Q8_0",perf:19.6,cost:7653.06,src:"https://www.reddit.com/r/ROCm/comments/1vpbrht/running_qwen3827bq8_0_with_llamacpp_on_amd_radeon/",note:""},
+ {gpu:"2× AMD Radeon AI PRO R9700",v:"AMD",price:300000,vram:"2 × 32 GB",date:"2026-08",env:"ROCm tuned, split-mode=tensor",model:"Qwen3.8 27B Q8_0",perf:31,cost:9677.42,src:"",note:{ru:"много настроек",en:"heavily tuned"}},
+ {gpu:"AMD Radeon AI PRO R9700",v:"AMD",price:150000,vram:"32 GB",date:"2026-08",env:"Ollama",model:"Qwen3.6 27B Fable-Fus MTP Q6_K",perf:50,cost:3000,src:"https://www.reddit.com/r/LocalLLM/comments/1vmuj00/comment/p3ch8sz/",note:""}
+];
+
+/* Модель прошлого поколения? Qwen3.8+ и Qwen4 — текущие, всё остальное — deprecated. */
+const OLD = /qwen\s*[0-3](?![.\d]*[89])|qwen3\.[0-7]\b|deepseek|gpt-oss|llama\s*[23]|mistral\s*7|phi-4|gemma\s*[123]\b/i;
+ROWS.forEach(r => {
+  r.cost = (r.cost != null) ? r.cost : (r.price / r.perf);
+  r.dep = !!r.model && OLD.test(r.model);
+});
+
+let cur = "RUB", sortKey = "perf", sortDir = -1, hideOld = false;
+const $ = s => document.querySelector(s);
+const tb = $("#bench tbody");
+const nf = new Intl.NumberFormat("ru-RU");
+const money = rub => cur === "RUB" ? "₽" + nf.format(Math.round(rub)) : "$" + nf.format(Math.round(rub / RUB_PER_USD));
+
+function shown(){
+  const q = $("#q").value.trim().toLowerCase(), v = $("#vend").value;
+  return ROWS.filter(r =>
+    (!v || r.v === v) &&
+    (!hideOld || !r.dep) &&
+    (!q || (r.gpu+" "+r.model+" "+r.env+" "+r.vram+" "+(r.note?.ru||"")).toLowerCase().includes(q))
+  ).sort((a,b) => {
+    const x = a[sortKey], y = b[sortKey];
+    if (typeof x === "number" && typeof y === "number") return (x - y) * sortDir;
+    return String(x).localeCompare(String(y), "ru") * sortDir;
+  });
+}
+
+function render(){
+  const rows = shown();
+  tb.innerHTML = rows.map(r => `
+    <tr class="${r.dep ? "dep" : ""}">
+      <td class="gpu">${r.gpu}${r.date ? ` <span class="note">· ${r.date}</span>` : ""}</td>
+      <td>${r.vram}</td>
+      <td>${r.dep ? '<span class="badge">DEPRECATED</span>' : ""}${r.model || '<span class="note">не указана</span>'}</td>
+      <td class="note">${r.env || "—"}</td>
+      <td class="num">${r.perf}</td>
+      <td>${money(r.price)}${r.src ? ` <a href="${r.src}" target="_blank" rel="noopener">↗</a>` : ""}</td>
+      <td>${money(r.cost)}</td>
+      <td class="note">${r.note?.ru || ""}</td>
+    </tr>`).join("");
+  $("#count").textContent = `показано ${rows.length} из ${ROWS.length}`;
+}
+
+const best = ROWS.reduce((m,r) => r.cost < m.cost ? r : m, ROWS[0]);
+const nOld = ROWS.filter(r => r.dep).length;
+$("#k-rows").textContent = ROWS.length;
+$("#k-gpus").textContent = new Set(ROWS.map(r => r.gpu)).size;
+$("#k-dep").textContent = nOld;
+$("#rate").textContent = RUB_PER_USD;
+const setBest = () => { $("#k-best").textContent = money(best.cost); };
+setBest();
+$("#k-best").nextElementSibling.textContent = `1 tok/s — ${best.gpu}, ${best.model}`;
+
+$("#q").addEventListener("input", render);
+$("#vend").addEventListener("change", render);
+const setCur = c => { cur = c; $("#cur-rub").setAttribute("aria-pressed", c === "RUB");
+  $("#cur-usd").setAttribute("aria-pressed", c === "USD"); setBest(); render(); };
+$("#cur-rub").addEventListener("click", () => setCur("RUB"));
+$("#cur-usd").addEventListener("click", () => setCur("USD"));
+$("#dep").addEventListener("click", () => {
+  hideOld = !hideOld; $("#dep").setAttribute("aria-pressed", hideOld); render();
+});
+document.querySelectorAll("th.sortable").forEach(th => th.addEventListener("click", () => {
+  const k = th.dataset.s;
+  if (sortKey === k) sortDir *= -1; else { sortKey = k; sortDir = (k === "perf") ? -1 : 1; }
+  render();
+}));
+render();
+</script>
+</body>
+</html>
